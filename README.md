@@ -9,6 +9,16 @@ A touchscreen ESP32 desk device that combines:
 - **Admin page:** every setting, CO2 and VOC calibration, touch calibration and over-the-air firmware updates
 - **On-device touch settings:** display, touch sensitivity, focus timer, air thresholds and system info
 
+## Photos
+
+| Air dashboard | Focus timer | Chart |
+|---|---|---|
+| ![Air dashboard](docs/photos/airdeck-6.jpg) | ![Focus timer](docs/photos/airdeck-2.jpg) | ![VOC chart](docs/photos/airdeck-3.jpg) |
+
+| Clock | Touch settings | In its 3D-printed case |
+|---|---|---|
+| ![Clock](docs/photos/airdeck-4.jpg) | ![Settings](docs/photos/airdeck-5.jpg) | ![Dashboard](docs/photos/airdeck-1.jpg) |
+
 ## Repository layout
 
 | Path | What |
@@ -32,3 +42,7 @@ A touchscreen ESP32 desk device that combines:
 3. On first boot, tap the four corner arrows to calibrate touch.
 4. Join the `AirDeck-XXXX` hotspot (password `airdeck123`). The admin page opens automatically. Log in as `admin` / `airdeck`, enter your WiFi details and **change the admin password**.
 5. Open `http://airdeck.local`.
+
+## License
+
+[MIT](LICENSE)

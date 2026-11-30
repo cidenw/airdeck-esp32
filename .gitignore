@@ -3,6 +3,9 @@
 diag/.pio/
 .vscode/
 
+# Full-size phone originals (contain GPS metadata). Stripped, resized copies live in docs/photos/
+AirDeck/photos/
+
 # OS / editor
 Thumbs.db
 .DS_Store
