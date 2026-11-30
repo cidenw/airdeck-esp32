@@ -6,6 +6,7 @@
 #include "touch.h"
 #include "beep.h"
 #include "net.h"
+#include "bambu.h"
 #include <time.h>
 
 TFT_eSPI tft;
@@ -57,12 +58,16 @@ static uint32_t sigChartSeq = 0xFFFFFFFF;
 static int16_t  ringDeg = -1;
 static uint16_t ringCol = 0;
 static uint32_t focusVer = 0xFFFFFFFF;
+static char     sigPrint[160];
+static int16_t  prRingDeg = -1;
 
 static void invalidate() {
   sigTop[0] = 0; sigFocus[0] = 0; sigClock[0] = 0;
   for (auto& s : sigCard) s[0] = 0;
   sigChartSeq = 0xFFFFFFFF;
   ringDeg = -1;
+  sigPrint[0] = 0;
+  prRingDeg = -1;
   focusVer = 0xFFFFFFFF;
 }
 
@@ -211,18 +216,55 @@ static void applyDisplay() {
 // ====================================================================
 // Top bar + nav bar
 // ====================================================================
-static const char* TAB_NAMES[SCR_TAB_COUNT] = { "Air", "Focus", "Chart", "Clock", "Setup" };
+// Indexed by Screen value
+static const char* SCREEN_NAMES[] = { "Air", "Focus", "Chart", "Clock", "Setup", "Print", "Touch" };
+
+// Visible tabs: Print only appears once a printer is set up.
+static uint8_t tabs[5];
+static uint8_t tabCount = 0;
+static bool    tabsWithPrinter = false;
+
+static void buildTabs() {
+  tabsWithPrinter = bambuActive();
+  tabCount = 0;
+  tabs[tabCount++] = SCR_HOME;
+  tabs[tabCount++] = SCR_FOCUS;
+  if (tabsWithPrinter) tabs[tabCount++] = SCR_PRINT;
+  tabs[tabCount++] = SCR_CLOCK;
+  tabs[tabCount++] = SCR_SETUP;
+}
+
+// Which tab lights up for screens that have no tab of their own
+static uint8_t tabFor(uint8_t s) {
+  if (s == SCR_CHART) return SCR_HOME;
+  if (s == SCR_TOUCHTEST) return SCR_SETUP;
+  return s;
+}
 
 static void drawNav() {
   tft.fillRect(0, NAV_Y, W, NAV_H, C_CARD);
-  int tw = W / SCR_TAB_COUNT;
-  for (int i = 0; i < SCR_TAB_COUNT; i++) {
-    bool active = (i == screen) || (screen == SCR_TOUCHTEST && i == SCR_SETUP);
+  int tw = W / tabCount;
+  for (int i = 0; i < tabCount; i++) {
+    bool active = tabs[i] == tabFor(screen);
     uint16_t fg = active ? uiAccent() : C_MUTED;
     if (active) tft.fillRect(i * tw + 8, NAV_Y, tw - 16, 3, uiAccent());
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(fg, C_CARD);
-    tft.drawString(TAB_NAMES[i], i * tw + tw / 2, NAV_Y + NAV_H / 2 + 2, 2);
+    tft.drawString(SCREEN_NAMES[tabs[i]], i * tw + tw / 2, NAV_Y + NAV_H / 2 + 2, 2);
+  }
+}
+
+static bool printerBusy() {
+  return printer.valid && (printer.job == PJ_RUNNING || printer.job == PJ_PAUSE || printer.job == PJ_PREPARE);
+}
+
+static uint16_t jobColor(PrinterJob j) {
+  switch (j) {
+    case PJ_RUNNING: case PJ_PREPARE: return uiAccent();
+    case PJ_PAUSE:   return C_WARN;
+    case PJ_FINISH:  return C_GOOD;
+    case PJ_FAILED:  return C_BAD;
+    default:         return C_MUTED;
   }
 }
 
@@ -231,9 +273,14 @@ static void drawTop() {
   bool toast = millis() < toastUntil;
 
   fmtClock(clock, sizeof(clock), false);
+  uint16_t midCol = phaseColor(pomo.phase);
   if (pomo.running && screen != SCR_FOCUS) {
     char t[8]; fmtMmSs(t, sizeof(t), pomo.remainingMs);
     snprintf(mid, sizeof(mid), "%s %s", pomo.phase == PH_WORK ? "Focus" : "Break", t);
+  } else if (printerBusy() && screen != SCR_PRINT) {
+    snprintf(mid, sizeof(mid), "Print %u%% %uh%02u", printer.percent,
+             printer.remainingMin / 60, printer.remainingMin % 60);
+    midCol = jobColor(printer.job);
   }
   switch (netMode()) {
     case NET_STA:        snprintf(right, sizeof(right), "WiFi %d", netRssi()); break;
@@ -254,7 +301,7 @@ static void drawTop() {
     ctext(toastMsg, W / 2, TOP_H / 2 + 1, 2, C_BG, bg, MC_DATUM);
   } else {
     ctext(clock, 8, TOP_H / 2 + 1, 2, C_TEXT, bg, ML_DATUM);
-    if (mid[0]) ctext(mid, W / 2, TOP_H / 2 + 1, 2, phaseColor(pomo.phase), bg, MC_DATUM);
+    if (mid[0]) ctext(mid, W / 2, TOP_H / 2 + 1, 2, midCol, bg, MC_DATUM);
     uint16_t nc = netMode() == NET_STA ? C_GOOD : netMode() == NET_AP ? C_WARN : C_MUTED;
     ctext(right, W - 8, TOP_H / 2 + 1, 2, nc, bg, MR_DATUM);
   }
@@ -667,7 +714,7 @@ static void fForce(int32_t v, char* o) {
   const char* d = v < 400 ? "light" : v < 800 ? "normal" : "firm";
   sprintf(o, "%ld %s", (long)v, d);
 }
-static void fScreen(int32_t v, char* o) { strcpy(o, TAB_NAMES[v % SCR_TAB_COUNT]); }
+static void fScreen(int32_t v, char* o) { strcpy(o, SCREEN_NAMES[v % 4]); }
 
 // ---- change hooks ----
 static void chDisplay() { applyDisplay(); }
@@ -760,11 +807,28 @@ static const Item P_RESET[] = {
   I_ACT("Factory reset (hold)", aFactory),
 };
 
+static void chPrinter()          { bambuReconfigure(); fullRedraw = true; }
+static void aPrReconnect(bool)   { bambuReconfigure(); uiToast("Reconnecting to printer", C_GOOD); }
+static void iPrStatus(char* o)   { strlcpy(o, bambuActive() ? printer.linkMsg : "Set up in web admin", 24); }
+static void iPrIp(char* o)       { strlcpy(o, bcfg.ip[0] ? bcfg.ip : "-", 24); }
+static void iPrJob(char* o) {
+  if (!printer.valid) { strcpy(o, "-"); return; }
+  snprintf(o, 24, "%s %u%%", bambuJobName(printer.job), printer.percent);
+}
+
+static const Item P_PRINTER[] = {
+  { "Show printer", K_BOOL, &bcfg.enabled, 0, 1, 1, nullptr, nullptr, nullptr, chPrinter },
+  I_INFO("Status", iPrStatus),
+  I_INFO("IP", iPrIp),
+  I_INFO("Job", iPrJob),
+  I_ACT("Reconnect", aPrReconnect),
+};
+
 struct Page { const char* title; const Item* items; uint8_t n; };
 #define PAGE(t, a) { t, a, sizeof(a) / sizeof(a[0]) }
 static const Page PAGES[] = {
   PAGE("Display", P_DISPLAY), PAGE("Touch", P_TOUCH), PAGE("Focus timer", P_FOCUS),
-  PAGE("Air", P_AIR), PAGE("System", P_SYSTEM), PAGE("Advanced", P_RESET),
+  PAGE("Air", P_AIR), PAGE("Printer", P_PRINTER), PAGE("System", P_SYSTEM), PAGE("Advanced", P_RESET),
 };
 static const uint8_t PAGE_COUNT = sizeof(PAGES) / sizeof(PAGES[0]);
 
@@ -933,6 +997,164 @@ static void loopTouchTest() {
 }
 
 // ====================================================================
+// PRINT (Bambu Lab printer, layout "A - ring")
+// ====================================================================
+static const int16_t PR_X = 62, PR_Y = 112, PR_R = 50, PR_IR = 40;
+static uint16_t prRingCol = 0;
+
+static uint16_t rgbTo565(uint32_t rgb) {
+  return RGB565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+static bool isLight(uint32_t rgb) {
+  uint32_t r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150;
+}
+
+static void drawPrintRing(uint8_t pct, uint16_t col) {
+  int deg = constrain(pct * 360 / 100, 0, 360);
+  if (deg == prRingDeg && col == prRingCol) return;
+  prRingDeg = deg; prRingCol = col;
+  if (deg >= 360) { tft.drawArc(PR_X, PR_Y, PR_R, PR_IR, 0, 360, col, C_BG, true); return; }
+  if (deg <= 0)   { tft.drawArc(PR_X, PR_Y, PR_R, PR_IR, 0, 360, C_TRACK, C_BG, true); return; }
+  uint32_t a0 = 180, a1 = (180 + deg) % 360;      // 180 = 12 o'clock, clockwise
+  tft.drawArc(PR_X, PR_Y, PR_R, PR_IR, a0, a1, col, C_BG, true);
+  tft.drawArc(PR_X, PR_Y, PR_R, PR_IR, a1, a0, C_TRACK, C_BG, true);
+}
+
+static void drawPrintMessage(const char* title, const char* line1, const char* line2) {
+  tft.fillRect(0, TOP_H, W, NAV_Y - TOP_H, C_BG);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(C_TEXT, C_BG);
+  tft.drawString(title, W / 2, 130, 4);
+  tft.setTextColor(C_MUTED, C_BG);
+  tft.drawString(line1, W / 2, 165, 2);
+  if (line2) tft.drawString(line2, W / 2, 185, 2);
+}
+
+static void drawPrint(bool full) {
+  if (!bambuActive()) {
+    if (full) drawPrintMessage("No printer", "Set it up on the admin page:", "http://airdeck.local/admin");
+    return;
+  }
+  if (!printer.valid) {
+    char sig[48];
+    snprintf(sig, sizeof(sig), "msg|%s", printer.linkMsg);
+    if (!full && !strcmp(sig, sigPrint)) return;
+    strlcpy(sigPrint, sig, sizeof(sigPrint));
+    prRingDeg = -1;
+    drawPrintMessage("Printer", printer.linkMsg, bcfg.ip);
+    return;
+  }
+
+  bool online = printer.link == PL_ONLINE;
+  PrinterJob job = online ? printer.job : PJ_UNKNOWN;
+  uint16_t col = jobColor(job);
+  bool active = job == PJ_RUNNING || job == PJ_PAUSE || job == PJ_PREPARE;
+
+  char eta[12] = "--:--";
+  if (active && printer.remainingMin && timeValid()) {
+    time_t t = time(nullptr) + printer.remainingMin * 60;
+    struct tm tm; localtime_r(&t, &tm);
+    int h = tm.tm_hour;
+    if (!cfg.clock24h) { h %= 12; if (!h) h = 12; }
+    snprintf(eta, sizeof(eta), "%02d:%02d", h, tm.tm_min);
+  }
+
+  char sig[160];
+  snprintf(sig, sizeof(sig), "%d|%d|%s|%u|%u|%u|%u|%.0f|%.0f|%.0f|%.0f|%u|%d|%s|%lu|%x%x%x%x",
+           online, job, printer.jobName, printer.percent, printer.remainingMin, printer.layer,
+           printer.totalLayers, printer.nozzle, printer.nozzleTarget, printer.bed, printer.bedTarget,
+           printer.speedLvl, printer.trayNow, eta, (unsigned long)printer.printError,
+           printer.tray[0].rgb & 0xF, printer.tray[1].rgb & 0xF, printer.tray[2].rgb & 0xF, printer.tray[3].rgb & 0xF);
+  if (!full && !strcmp(sig, sigPrint)) return;
+  bool layoutChange = full || strncmp(sigPrint, "msg|", 4) == 0 || sigPrint[0] == 0;
+  strlcpy(sigPrint, sig, sizeof(sigPrint));
+  if (layoutChange) { tft.fillRect(0, TOP_H, W, NAV_Y - TOP_H, C_BG); prRingDeg = -1; }
+
+  // --- status pill + job name
+  canvasBegin(0, TOP_H + 2, W, 22, C_BG);
+  const char* st = online ? bambuJobName(job) : "Offline";
+  int pw = canvas->textWidth(st, 2) + 16;
+  cround(8, 1, pw, 20, 10, col);
+  ctext(st, 8 + pw / 2, 11, 2, C_BG, col, MC_DATUM);
+  char name[48];
+  strlcpy(name, printer.jobName[0] ? printer.jobName : "-", sizeof(name));
+  while (strlen(name) > 3 && canvas->textWidth(name, 2) > W - pw - 26) {   // ellipsize
+    size_t n = strlen(name);
+    name[n - 1] = 0; name[n - 2] = '.'; name[n - 3] = '.';
+  }
+  ctext(name, 16 + pw, 11, 2, C_TEXT, C_BG, ML_DATUM);
+  canvasEnd();
+
+  // --- ring + centre text
+  drawPrintRing(active || job == PJ_FINISH ? printer.percent : 0, col);
+  canvasBegin(PR_X - 34, PR_Y - 24, 68, 48, C_BG);
+  char b[24];
+  snprintf(b, sizeof(b), "%u%%", printer.percent);
+  ctext(b, 34, 16, 4, C_TEXT, C_BG, MC_DATUM);
+  snprintf(b, sizeof(b), "%u / %u", printer.layer, printer.totalLayers);
+  ctext(b, 34, 38, 2, C_MUTED, C_BG, MC_DATUM);
+  canvasEnd();
+
+  // --- right column: time left / done / speed
+  canvasBegin(124, 66, 112, 92, C_BG);
+  ctext("Time left", 0, 0, 2, C_MUTED, C_BG);
+  if (active) snprintf(b, sizeof(b), "%uh %02um", printer.remainingMin / 60, printer.remainingMin % 60);
+  else strlcpy(b, "--", sizeof(b));
+  ctext(b, 0, 18, 4, C_TEXT, C_BG);
+  snprintf(b, sizeof(b), "Done ~%s", eta);
+  ctext(active ? b : bambuJobName(job), 0, 52, 2, C_MUTED, C_BG);
+  ctext(bambuSpeedName(printer.speedLvl), 0, 70, 2, C_MUTED, C_BG);
+  canvasEnd();
+
+  // --- temperatures
+  struct { const char* label; float cur, tgt; int x; } temps[2] = {
+    { "Nozzle", printer.nozzle, printer.nozzleTarget, 8 },
+    { "Bed",    printer.bed,    printer.bedTarget,    124 },
+  };
+  for (auto& t : temps) {
+    canvasBegin(t.x, 172, 108, 44, C_BG);
+    cround(0, 0, 108, 44, 10, C_CARD);
+    ctext(t.label, 8, 5, 2, C_MUTED, C_CARD);
+    snprintf(b, sizeof(b), "%.0f", t.cur);
+    ctext(b, 8, 21, 4, C_TEXT, C_CARD);
+    int vx = 8 + canvas->textWidth(b, 4);
+    degreeMark(vx + 4, 24, C_TEXT);
+    snprintf(b, sizeof(b), "/ %.0f", t.tgt);
+    ctext(b, vx + 10, 27, 2, C_MUTED, C_CARD);
+    canvasEnd();
+  }
+
+  // --- AMS swatches
+  canvasBegin(0, 224, W, 44, C_BG);
+  for (int i = 0; i < 4; i++) {
+    int x = 8 + i * 57;
+    const AmsTray& tr = printer.tray[i];
+    if (!tr.present) {
+      canvas->drawRoundRect(x + cvX, 4 + cvY, 52, 36, 7, C_CARD2);
+      ctext("empty", x + 26, 22, 1, C_MUTED, C_BG, MC_DATUM);
+      continue;
+    }
+    if (i == printer.trayNow) canvas->drawRoundRect(x - 2 + cvX, 2 + cvY, 56, 40, 9, C_TEXT);
+    uint16_t c = rgbTo565(tr.rgb);
+    cround(x, 4, 52, 36, 7, c);
+    ctext(tr.type, x + 26, 22, 2, isLight(tr.rgb) ? RGB565(30, 30, 30) : C_TEXT, c, MC_DATUM);
+  }
+  canvasEnd();
+
+  // --- footer: error or connection note
+  canvasBegin(0, 270, W, 16, C_BG);
+  if (printer.printError) {
+    snprintf(b, sizeof(b), "Printer error %08lX", (unsigned long)printer.printError);
+    ctext(b, W / 2, 8, 2, C_BAD, C_BG, MC_DATUM);
+  } else if (!online) {
+    ctext(printer.linkMsg, W / 2, 8, 2, C_WARN, C_BG, MC_DATUM);
+  }
+  canvasEnd();
+}
+
+// ====================================================================
 // Navigation, alerts, main loop
 // ====================================================================
 void uiGoto(uint8_t s) {
@@ -943,6 +1165,8 @@ void uiGoto(uint8_t s) {
 
 static void redrawAll() {
   invalidate();
+  buildTabs();
+  if (screen == SCR_PRINT && !tabsWithPrinter) screen = SCR_HOME;
   if (screen == SCR_TOUCHTEST) { drawTouchTestFrame(); return; }
   tft.fillScreen(C_BG);
   drawNav();
@@ -953,10 +1177,19 @@ static void redrawAll() {
     case SCR_CHART: drawChart(true); break;
     case SCR_CLOCK: drawClock(true); break;
     case SCR_SETUP: drawSetup(true); break;
+    case SCR_PRINT: drawPrint(true); break;
   }
 }
 
 static void handleAlerts() {
+  PrinterJob ended;
+  if (bambuTakeEvent(ended)) {
+    uiWake();
+    if (ended == PJ_FINISH) uiToast("Print finished", C_GOOD, 10000);
+    else                    uiToast("Print failed", C_BAD, 10000);
+    beepPlay(ended == PJ_FINISH ? BEEP_OK : BEEP_ALARM);
+  }
+
   PomoPhase done;
   if (pomoTakeFinished(done)) {
     uiWake();
@@ -991,7 +1224,8 @@ void uiInit() {
   tft.drawString(FW_NAME, W / 2, H / 2 - 14, 4);
   tft.setTextColor(C_MUTED, C_BG);
   tft.drawString("starting sensors...", W / 2, H / 2 + 14, 2);
-  screen = cfg.startScreen % SCR_TAB_COUNT;
+  screen = cfg.startScreen % 4;
+  buildTabs();
   lastActivity = millis();
 }
 
@@ -1007,6 +1241,7 @@ void uiLoop() {
   }
 
   handleAlerts();
+  if (bambuActive() != tabsWithPrinter) fullRedraw = true;   // printer added/removed
 
   if (screen == SCR_TOUCHTEST && !sleeping) {
     if (fullRedraw) { fullRedraw = false; redrawAll(); }
@@ -1034,8 +1269,8 @@ void uiLoop() {
 
   // nav bar
   if (e.type == T_TAP && e.y >= NAV_Y) {
-    uint8_t tab = e.x / (W / SCR_TAB_COUNT);
-    if (tab < SCR_TAB_COUNT && tab != screen) uiGoto(tab);
+    uint8_t i = e.x / (W / tabCount);
+    if (i < tabCount && tabs[i] != screen) uiGoto(tabs[i]);
     e.type = T_NONE;
   }
 
@@ -1070,5 +1305,6 @@ void uiLoop() {
     case SCR_CHART: drawChart(false); break;
     case SCR_CLOCK: drawClock(false); break;
     case SCR_SETUP: drawSetup(false); break;
+    case SCR_PRINT: drawPrint(false); break;
   }
 }

@@ -18,10 +18,10 @@ extern TFT_eSPI tft;
 #define C_BAD    RGB565(235, 64, 52)
 #define C_BLUE   RGB565(64, 140, 255)
 
+// Values 0-3 are stored in cfg.startScreen, so don't reorder them.
+// Chart has no tab of its own: it opens from the Air cards.
 enum Screen : uint8_t {
-  SCR_HOME, SCR_FOCUS, SCR_CHART, SCR_CLOCK, SCR_SETUP,
-  SCR_TAB_COUNT,
-  SCR_TOUCHTEST = SCR_TAB_COUNT,
+  SCR_HOME, SCR_FOCUS, SCR_CHART, SCR_CLOCK, SCR_SETUP, SCR_PRINT, SCR_TOUCHTEST,
 };
 
 void        uiInit();

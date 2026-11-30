@@ -6,6 +6,7 @@
 #include "pomodoro.h"
 #include "net.h"
 #include "ui.h"
+#include "bambu.h"
 #include <WebServer.h>
 #include <Update.h>
 #include <WiFi.h>
@@ -59,6 +60,33 @@ static void handleNotFound() {
 }
 
 // ------------------------------------------------------------------ api
+static String printerJson() {
+  char b[600];
+  String trays = "[";
+  for (int i = 0; i < 4; i++) {
+    const AmsTray& t = printer.tray[i];
+    if (i) trays += ',';
+    if (!t.present) { trays += "null"; continue; }
+    char tb[64];
+    snprintf(tb, sizeof(tb), "{\"type\":\"%s\",\"color\":\"%06lX\",\"remain\":%d}",
+             jsonEscape(t.type).c_str(), (unsigned long)t.rgb, t.remain);
+    trays += tb;
+  }
+  trays += ']';
+  snprintf(b, sizeof(b),
+    "{\"active\":%s,\"online\":%s,\"msg\":\"%s\",\"valid\":%s,\"job\":%d,\"state\":\"%s\","
+    "\"name\":\"%s\",\"pct\":%u,\"remain\":%u,\"layer\":%u,\"layers\":%u,"
+    "\"nozzle\":%.1f,\"nozzleT\":%.0f,\"bed\":%.1f,\"bedT\":%.0f,\"speed\":\"%s\","
+    "\"trayNow\":%d,\"error\":%lu,\"trays\":",
+    bambuActive() ? "true" : "false", printer.link == PL_ONLINE ? "true" : "false",
+    jsonEscape(printer.linkMsg).c_str(), printer.valid ? "true" : "false", printer.job,
+    bambuJobName(printer.job), jsonEscape(printer.jobName).c_str(), printer.percent,
+    printer.remainingMin, printer.layer, printer.totalLayers, printer.nozzle, printer.nozzleTarget,
+    printer.bed, printer.bedTarget, bambuSpeedName(printer.speedLvl), printer.trayNow,
+    (unsigned long)printer.printError);
+  return String(b) + trays + "}";
+}
+
 static void handleState() {
   char buf[1024];
   char timeStr[24] = "";
@@ -82,7 +110,13 @@ static void handleState() {
     jsonEscape(cfg.hostname).c_str(), FW_VERSION, (unsigned long)(millis() / 1000), ESP.getFreeHeap(),
     netRssi(), netIp().c_str(), netMode(), timeStr,
     cfg.co2Warn, cfg.co2Bad, cfg.vocWarn, cfg.vocBad, cfg.useFahrenheit ? "true" : "false", cfg.accent);
-  sendJson(buf);
+  // append printer block
+  String j(buf);
+  j.remove(j.length() - 1);                 // drop final '}'
+  j += ",\"printer\":";
+  j += printerJson();
+  j += '}';
+  sendJson(j);
 }
 
 static void handleHistory() {
@@ -139,7 +173,8 @@ static void handleGetSettings() {
 
 static void handlePostSettings() {
   if (!auth()) return;
-  bool changed = false, reboot = false, timeChg = false, dispChg = false, pomoChg = false, scdChg = false;
+  bool changed = false, reboot = false, timeChg = false, dispChg = false, pomoChg = false, scdChg = false,
+       bambuChg = false;
 
   for (size_t i = 0; i < SETTING_FIELD_COUNT; i++) {
     const SettingField& f = SETTING_FIELDS[i];
@@ -152,6 +187,7 @@ static void handlePostSettings() {
     if (k == "brightness" || k == "invertColors" || k == "flipScreen") dispChg = true;
     if (k.startsWith("pomo")) pomoChg = true;
     if (k == "altitude" || k == "scdAsc") scdChg = true;
+    if (k.startsWith("bambu")) bambuChg = true;
   }
   if (cfg.co2Bad <= cfg.co2Warn) cfg.co2Bad = cfg.co2Warn + 100;
   if (cfg.vocBad <= cfg.vocWarn) cfg.vocBad = min(300, cfg.vocWarn + 10);
@@ -162,6 +198,7 @@ static void handlePostSettings() {
     if (dispChg) uiRequestDisplayApply();
     if (pomoChg) pomoSettingsChanged();
     if (scdChg)  sensorsApplyConfig();
+    if (bambuChg) bambuReconfigure();
     uiRequestRedraw();
   }
   if (reboot) restartAt = millis() + 1500;

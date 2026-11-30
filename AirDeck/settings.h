@@ -48,6 +48,17 @@ struct Settings {
 
 extern Settings cfg;
 
+// Bambu Lab printer (local MQTT, read-only). Kept in its own NVS record so
+// adding it doesn't change sizeof(Settings) and reset existing configs.
+struct BambuCfg {
+  bool enabled;
+  char ip[16];
+  char serial[24];
+  char code[16];        // LAN access code (secret)
+};
+
+extern BambuCfg bcfg;
+
 enum FieldType : uint8_t { F_STR, F_U8, F_U16, F_BOOL, F_FLOAT };
 
 struct SettingField {

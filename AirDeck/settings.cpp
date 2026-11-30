@@ -2,8 +2,10 @@
 #include <Preferences.h>
 
 Settings cfg;
+BambuCfg bcfg;
 
 static const uint32_t CFG_MAGIC = 0xA1D3C000u | (uint32_t)sizeof(Settings);
+static const uint32_t BAMBU_MAGIC = 0xBB1D0000u | (uint32_t)sizeof(BambuCfg);
 static bool     dirty = false;
 static uint32_t dirtyAt = 0;
 
@@ -50,6 +52,11 @@ const SettingField SETTING_FIELDS[] = {
   FU16("touchDebounce",  touchDebounce,  10, 300),
   FU16("longPressMs",    longPressMs,    250, 3000),
   FBOOL("touchBeep",     touchBeep),
+
+  { "bambuOn",     F_BOOL, (void*)&bcfg.enabled, 1, 0, 1, false, false },
+  { "bambuIp",     F_STR,  (void*)bcfg.ip,     sizeof(bcfg.ip),     0, 0, false, false },
+  { "bambuSerial", F_STR,  (void*)bcfg.serial, sizeof(bcfg.serial), 0, 0, false, false },
+  { "bambuCode",   F_STR,  (void*)bcfg.code,   sizeof(bcfg.code),   0, 0, true,  false },
 };
 const size_t SETTING_FIELD_COUNT = sizeof(SETTING_FIELDS) / sizeof(SETTING_FIELDS[0]);
 
@@ -84,6 +91,8 @@ void settingsDefaults() {
   cfg.touchDebounce = 40;
   cfg.longPressMs = 700;
   cfg.touchBeep = true;
+
+  memset(&bcfg, 0, sizeof(bcfg));
 }
 
 void settingsLoad() {
@@ -93,7 +102,13 @@ void settingsLoad() {
   if (p.getUInt("magic", 0) == CFG_MAGIC && p.getBytesLength("cfg") == sizeof(Settings)) {
     p.getBytes("cfg", &cfg, sizeof(Settings));
   }
+  if (p.getUInt("bmagic", 0) == BAMBU_MAGIC && p.getBytesLength("bambu") == sizeof(BambuCfg)) {
+    p.getBytes("bambu", &bcfg, sizeof(BambuCfg));
+  }
   p.end();
+  bcfg.ip[sizeof(bcfg.ip) - 1] = 0;
+  bcfg.serial[sizeof(bcfg.serial) - 1] = 0;
+  bcfg.code[sizeof(bcfg.code) - 1] = 0;
   // make sure strings are terminated even if NVS was garbage
   cfg.wifiSsid[sizeof(cfg.wifiSsid) - 1] = 0;
   cfg.wifiPass[sizeof(cfg.wifiPass) - 1] = 0;
@@ -109,6 +124,8 @@ void settingsSave() {
   if (!p.begin("airdeck", false)) return;
   p.putBytes("cfg", &cfg, sizeof(Settings));
   p.putUInt("magic", CFG_MAGIC);
+  p.putBytes("bambu", &bcfg, sizeof(BambuCfg));
+  p.putUInt("bmagic", BAMBU_MAGIC);
   p.end();
   dirty = false;
   Serial.println("[cfg] saved");

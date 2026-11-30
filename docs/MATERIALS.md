@@ -36,3 +36,11 @@
 | Arduino IDE ESP32 core (alternative) | 3.3.4 |
 | TFT_eSPI | 2.5.43 |
 | Sensirion I2C SCD4x (+ Sensirion Core) | 1.x |
+| PubSubClient | 2.8 |
+| ArduinoJson | 7.x |
+
+## Optional integrations
+
+| Item | Notes |
+|---|---|
+| Bambu Lab 3D printer (P1S tested) | same network as AirDeck, read-only status over local MQTT |

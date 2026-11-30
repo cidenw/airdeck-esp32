@@ -37,5 +37,10 @@ To test, hold hand sanitizer 2–3 cm from the sensor and watch `mqRaw` at `http
 ## Temperature reads high
 The SCD41 picks up heat from the ESP32, display and MQ-135 heater. Compare with a reference thermometer and set **Temperature offset** in the admin page (Air quality).
 
+## Printer shows "Access code rejected" or "Printer unreachable"
+- **Access code rejected:** the code changes whenever LAN Only mode is toggled on the printer. Re-enter it from Settings → WLAN.
+- **Unreachable:** check the IP. Printers on DHCP can change address, so a DHCP reservation in your router helps. To confirm from a PC, run `python tools/bambu_mqtt_test.py`.
+- **Connects, then drops:** another local client, such as Home Assistant, may be using one of the printer's few connection slots.
+
 ## Can't open airdeck.local
 Some Android phones don't resolve `.local` names. Use the IP address shown under Setup → System on the device. Your router's device list also shows it.

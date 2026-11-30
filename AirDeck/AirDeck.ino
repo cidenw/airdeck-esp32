@@ -33,6 +33,7 @@
 #include "net.h"
 #include "web.h"
 #include "ui.h"
+#include "bambu.h"
 
 void setup() {
   Serial.begin(115200);
@@ -53,6 +54,7 @@ void setup() {
   pomoInit();
   netInit();
   webInit();
+  bambuInit();
   uiRequestRedraw();
 }
 
@@ -61,6 +63,7 @@ void loop() {
   pomoLoop();
   netLoop();
   webLoop();
+  bambuLoop();
   uiLoop();
   beepLoop();
   settingsLoop();

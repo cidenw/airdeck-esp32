@@ -10,3 +10,9 @@ AirDeck/photos/
 Thumbs.db
 .DS_Store
 *.swp
+
+# Built firmware copies
+*.bin
+
+# Python
+__pycache__/

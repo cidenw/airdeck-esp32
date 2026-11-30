@@ -38,6 +38,10 @@ main{max-width:1000px;margin:auto;padding:0 14px 30px;display:grid;gap:14px;grid
 .dots{display:flex;gap:7px;margin-top:6px}.dots i{width:9px;height:9px;border-radius:50%;background:var(--card2)}.dots i.on{background:var(--accent)}
 canvas{width:100%;height:220px;display:block}
 .wide{grid-column:1/-1}.muted{color:var(--muted);font-size:13px}
+.pr{display:flex;gap:18px;align-items:center;margin-top:12px}.pr svg{transform:rotate(-90deg);flex:none}
+.prt{position:relative;width:130px;height:130px}.prt .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.prt .c b{font-size:30px}.ams{display:flex;gap:8px;margin-top:14px}.ams div{flex:1;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+.ams .now{outline:2px solid var(--text);outline-offset:2px}.ams .empty{border:1px dashed var(--card2);color:var(--muted);font-weight:400}
 </style></head><body>
 <header><h1>Air<span>Deck</span></h1><div><span id="clock" class="muted"></span> &nbsp;<a href="/admin">Admin</a></div></header>
 <main>
@@ -66,6 +70,24 @@ canvas{width:100%;height:220px;display:block}
    <button class="btn" onclick="pomo('skip')">Skip</button>
   </div>
   <p class="muted" id="pstats"></p>
+ </section>
+
+ <section class="card" id="printer" hidden>
+  <div class="row"><span class="lbl">3D printer</span><span id="prpill" class="pill">--</span></div>
+  <div id="prname" style="margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+  <div class="pr">
+   <div class="prt"><svg width="130" height="130"><circle cx="65" cy="65" r="56" stroke="#232a3a" stroke-width="12" fill="none"/>
+    <circle id="prarc" cx="65" cy="65" r="56" stroke="var(--accent)" stroke-width="12" fill="none" stroke-dasharray="352" stroke-dashoffset="352"/></svg>
+    <div class="c"><b id="prpct">--</b><span class="muted" id="prlayer"></span></div></div>
+   <div><span class="lbl">Time left</span><div style="font-size:26px;font-weight:600" id="prleft">--</div>
+    <div class="muted" id="preta"></div><div class="muted" id="prspeed"></div></div>
+  </div>
+  <div class="minis" style="grid-template-columns:1fr 1fr">
+   <div class="mini"><span class="lbl">Nozzle</span><b id="prnoz">--</b></div>
+   <div class="mini"><span class="lbl">Bed</span><b id="prbed">--</b></div>
+  </div>
+  <div class="ams" id="prams"></div>
+  <p class="muted" id="prmsg"></p>
  </section>
 
  <section class="card wide">
@@ -103,6 +125,28 @@ async function state(){
  $('dots').innerHTML=Array.from({length:p.cycles},(_,i)=>'<i class="'+(i<p.cycle?'on':'')+'"></i>').join('');
  $('pstats').textContent=p.done+' sessions · '+p.focusMin+' min focused since boot';
  renderPomo();
+ renderPrinter(S.printer);
+}
+const JC={0:'var(--muted)',1:'var(--muted)',2:'var(--accent)',3:'var(--accent)',4:'var(--warn)',5:'var(--good)',6:'var(--bad)'};
+let prDone=-1;
+function renderPrinter(p){
+ const box=$('printer');box.hidden=!p||!p.active;if(box.hidden)return;
+ const busy=p.online&&[2,3,4].includes(p.job);
+ if(prDone>=0&&prDone!==p.job&&[5,6].includes(p.job)&&[3,4].includes(prDone))beep();
+ prDone=p.job;
+ $('prpill').textContent=p.online?p.state:'Offline';$('prpill').style.background=p.online?JC[p.job]:'var(--muted)';
+ $('prname').textContent=p.valid?(p.name||'-'):p.msg;
+ $('prpct').textContent=p.valid?p.pct+'%':'--';$('prlayer').textContent=p.valid?p.layer+' / '+p.layers:'';
+ $('prarc').style.strokeDashoffset=352*(1-(busy||p.job===5?p.pct:0)/100);$('prarc').style.stroke=JC[p.job]||'var(--muted)';
+ $('prleft').textContent=busy?Math.floor(p.remain/60)+'h '+String(p.remain%60).padStart(2,'0')+'m':'--';
+ $('preta').textContent=busy&&p.remain?'Done ~'+new Date(Date.now()+p.remain*60000).toTimeString().slice(0,5):'';
+ $('prspeed').textContent=p.valid?p.speed+' speed':'';
+ $('prnoz').textContent=p.valid?Math.round(p.nozzle)+'° / '+p.nozzleT:'--';
+ $('prbed').textContent=p.valid?Math.round(p.bed)+'° / '+p.bedT:'--';
+ $('prams').innerHTML=p.trays.map((t,i)=>{if(!t)return '<div class="empty">empty</div>';
+  const c=parseInt(t.color,16),lum=((c>>16)*299+((c>>8)&255)*587+(c&255)*114)/1000;
+  return '<div class="'+(i===p.trayNow?'now':'')+'" style="background:#'+t.color+';color:'+(lum>150?'#1e1e1e':'#fff')+'">'+t.type+'</div>'}).join('');
+ $('prmsg').textContent=p.error?'Printer error '+p.error.toString(16).toUpperCase():(p.online?'':p.msg);
 }
 function renderPomo(){
  if(!local)return;
@@ -236,6 +280,17 @@ progress{width:100%;margin-top:10px}
  <button type="button" class="sec" onclick="act('touchcal')">Calibrate on device</button>
 </form>
 
+<form data-s>
+ <h2>3D printer (Bambu Lab)</h2>
+ <p class="muted">Read-only status over your local network. Find the IP and access code on the printer under Settings &rarr; WLAN, and the serial under Settings &rarr; Device. Developer Mode isn't needed.</p>
+ <label>Show printer<input type="checkbox" name="bambuOn"></label>
+ <label>Printer IP<input name="bambuIp" maxlength="15" placeholder="192.168.1.50"></label>
+ <label>Serial number<input name="bambuSerial" maxlength="23" placeholder="01P00C..."></label>
+ <label>LAN access code<small>empty = keep current</small><input name="bambuCode" type="password" maxlength="15"></label>
+ <p class="muted" id="prstatus"></p>
+ <button>Save</button>
+</form>
+
 <div class="card">
  <h2>Maintenance</h2>
  <div class="acts">
@@ -271,6 +326,7 @@ async function load(){
   if(el.type==='checkbox')el.checked=!!v;else el.value=v});
  tzsel.value=TZ.some(t=>t[1]===s.tz)?s.tz:'';
  const st=await (await fetch('/api/state')).json();
+ $('prstatus').textContent=st.printer.active?('Status: '+(st.printer.online?'connected, '+st.printer.state:st.printer.msg)):'Status: not set up';
  $('sys').textContent='v'+st.sys.ver+' · IP '+st.sys.ip+' · up '+Math.floor(st.sys.uptime/3600)+'h '+Math.floor(st.sys.uptime%3600/60)+'m · free heap '+Math.round(st.sys.heap/1024)+' kB · MQ135 base '+st.air.mqBase;
 }
 document.querySelectorAll('form[data-s]').forEach(f=>f.onsubmit=async e=>{

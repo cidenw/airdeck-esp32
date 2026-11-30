@@ -7,7 +7,7 @@
 // ======================================================================
 
 #define FW_NAME     "AirDeck"
-#define FW_VERSION  "1.0.0"
+#define FW_VERSION  "1.1.0"
 
 // ---------------------------------------------------------------------
 // Pins - taken from your existing sketch + TFT_eSPI User_Setup_1.h
